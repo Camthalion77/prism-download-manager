@@ -1,0 +1,83 @@
+name: Greek macOS Intel test build
+
+on:
+  push:
+    branches: [test/greek-macos]
+
+permissions:
+  contents: read
+
+env:
+  TARGET: x86_64-apple-darwin
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+          components: clippy
+          targets: x86_64-apple-darwin
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install test dependencies
+        run: |
+          brew install ffmpeg
+          npm ci --prefix app
+          npm ci --prefix extension
+      - name: Typecheck and test desktop and extension code
+        run: |
+          npm run typecheck --prefix app
+          npm test --prefix app
+          npm run typecheck --prefix extension
+          npm test --prefix extension
+      - name: Build frontend and browser extensions
+        run: |
+          npm run build --prefix app
+          npm run build --prefix extension
+      - name: Run Rust tests and workspace checks on the host
+        run: |
+          cargo test --locked --workspace --exclude prism-app
+          node scripts/build-sidecar.mjs --debug
+          cargo test --locked -p prism-app i18n::tests::
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Build Intel native messaging sidecar
+        run: node scripts/build-sidecar.mjs --target "$TARGET"
+      - name: Build ad-hoc signed Intel app and DMG
+        working-directory: app
+        run: |
+          npx --no-install tauri build --target "$TARGET" --bundles app,dmg \
+            --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}'
+      - name: Repackage DMG with Chromium and Firefox extensions
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="target/$TARGET/release/bundle"
+          dmgs=("$bundle"/dmg/*.dmg)
+          test "${#dmgs[@]}" -eq 1
+          dmg="${dmgs[0]}"
+          test -f "$dmg"
+          stage=$(mktemp -d)
+          trap 'rm -rf "$stage"' EXIT
+          mkdir -p "$stage/Prism/Browser Extension"
+          ditto "$bundle/macos/Prism.app" "$stage/Prism/Prism.app"
+          ln -s /Applications "$stage/Prism/Applications"
+          cp -R extension/build/chromium "$stage/Prism/Browser Extension/Chrome, Edge, Brave"
+          cp -R extension/build/firefox "$stage/Prism/Browser Extension/Firefox"
+          cp packaging/macos/README-extension.txt "$stage/Prism/Browser Extension/How to install.txt"
+          codesign --verify --deep --strict "$stage/Prism/Prism.app"
+          test "$(lipo -archs "$stage/Prism/Prism.app/Contents/MacOS/prism")" = x86_64
+          hdiutil create -volname Prism -srcfolder "$stage/Prism" -ov -format UDZO "$dmg"
+          hdiutil verify "$dmg"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Prism-Greek-macOS-Intel
+          path: target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 7

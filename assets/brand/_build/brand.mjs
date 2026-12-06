@@ -153,7 +153,19 @@ function tray(state, variant) {
   ${badges[state](fg)}`, 16, 16);
 }
 function trayTemplate(state) {
-  const glyph = `<path d="${TRI}" fill="#000"/><path d="${TRAY_RAYS}" stroke="#000" stroke-width="1.5" stroke-linecap="round"/>`;
+  const appMark = state === "idle" || state === "downloading";
+  // Use one uniform scale for the app artwork, with the reference's beam crop.
+  const glyph = appMark
+    ? `<g transform="translate(1.05 1.6) scale(.205)">
+      <clipPath id="template-beam-crop"><rect x="-1.8" y="0" width="74.3" height="64"/></clipPath>
+      <g clip-path="url(#template-beam-crop)">
+        <path d="M-6 43.5L10.6 34.7" stroke="#000" stroke-width="3.2" stroke-linecap="round"/>
+        ${rays(3.4, true, 12).replaceAll(/stroke="#[0-9a-f]{6}"/g, 'stroke="#000"')}
+        <path d="${PRISM}" fill="#000" fill-opacity=".18" stroke="#000" stroke-width="1.8"/>
+        <path d="${INNER}" stroke="#000" stroke-width="1.8" stroke-linecap="round"/>
+      </g>
+    </g>`
+    : `<path d="${TRI}" fill="#000"/><path d="${TRAY_RAYS}" stroke="#000" stroke-width="1.5" stroke-linecap="round"/>`;
   if (state === "idle") return svg("0 0 16 16", `  ${glyph}`, 16, 16);
   // badge is solid black with its glyph knocked out to alpha
   const knock = badges[state]("#000");
